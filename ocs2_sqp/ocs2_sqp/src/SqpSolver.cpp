@@ -32,6 +32,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <iomanip>
 #include <iostream>
 #include <numeric>
+#include <fstream>
 
 #include <boost/filesystem.hpp>
 
@@ -123,6 +124,15 @@ void SqpSolver::reset() {
   solveQpTimer_.reset();
   linesearchTimer_.reset();
   computeControllerTimer_.reset();
+}
+
+SqpSolver::Benchmarks SqpSolver::getBenchmarks() const {
+  Benchmarks benchmarks;
+  benchmarks.linearQuadraticApproximationTime = linearQuadraticApproximationTimer_.getLastIntervalInMilliseconds();
+  benchmarks.solveQpTime = solveQpTimer_.getLastIntervalInMilliseconds();
+  benchmarks.linesearchTime = linesearchTimer_.getLastIntervalInMilliseconds();
+  benchmarks.computeControllerTime = computeControllerTimer_.getLastIntervalInMilliseconds();
+  return benchmarks;
 }
 
 std::string SqpSolver::getBenchmarkingInformation() const {
@@ -321,11 +331,31 @@ void SqpSolver::extractValueFunction(const std::vector<AnnotatedTime>& time, con
 PrimalSolution SqpSolver::toPrimalSolution(const std::vector<AnnotatedTime>& time, vector_array_t&& x, vector_array_t&& u) {
   if (settings_.useFeedbackPolicy) {
     ModeSchedule modeSchedule = this->getReferenceManager().getModeSchedule();
-    matrix_array_t KMatrices = hpipmInterface_.getRiccatiFeedback(dynamics_[0], cost_[0]);
-    if (settings_.projectStateInputEqualityConstraints) {
-      multiple_shooting::remapProjectedGain(constraintsProjection_, KMatrices);
+    try {
+      matrix_array_t KMatrices = hpipmInterface_.getRiccatiFeedback(dynamics_[0], cost_[0]);
+      // Check for NaN in K matrices
+      bool hasNaN = false;
+      for (size_t i = 0; i < KMatrices.size(); ++i) {
+        if (!KMatrices[i].allFinite()) {
+          hasNaN = true;
+          std::cerr << "[SqpSolver] getRiccatiFeedback produced NaN/Inf in K[" << i
+                    << "] (size " << KMatrices[i].rows() << "x" << KMatrices[i].cols() << ")\n";
+          break;
+        }
+      }
+      if (hasNaN) {
+        std::cerr << "[SqpSolver] Falling back to FeedforwardController (no K matrices)\n";
+        return multiple_shooting::toPrimalSolution(time, std::move(modeSchedule), std::move(x), std::move(u));
+      }
+      if (settings_.projectStateInputEqualityConstraints) {
+        multiple_shooting::remapProjectedGain(constraintsProjection_, KMatrices);
+      }
+      return multiple_shooting::toPrimalSolution(time, std::move(modeSchedule), std::move(x), std::move(u), std::move(KMatrices));
+    } catch (const std::exception& e) {
+      std::cerr << "[SqpSolver] getRiccatiFeedback failed: " << e.what()
+                << " -> falling back to FeedforwardController\n";
+      return multiple_shooting::toPrimalSolution(time, std::move(modeSchedule), std::move(x), std::move(u));
     }
-    return multiple_shooting::toPrimalSolution(time, std::move(modeSchedule), std::move(x), std::move(u), std::move(KMatrices));
 
   } else {
     ModeSchedule modeSchedule = this->getReferenceManager().getModeSchedule();
@@ -333,8 +363,11 @@ PrimalSolution SqpSolver::toPrimalSolution(const std::vector<AnnotatedTime>& tim
   }
 }
 
-PerformanceIndex SqpSolver::setupQuadraticSubproblem(const std::vector<AnnotatedTime>& time, const vector_t& initState,
-                                                     const vector_array_t& x, const vector_array_t& u, std::vector<Metrics>& metrics) {
+PerformanceIndex SqpSolver::setupQuadraticSubproblem(const std::vector<AnnotatedTime>& time,
+                                                     const vector_t& initState,
+                                                     const vector_array_t& x,
+                                                     const vector_array_t& u,
+                                                     std::vector<Metrics>& metrics) {
   // Problem horizon
   const int N = static_cast<int>(time.size()) - 1;
 
@@ -417,8 +450,11 @@ PerformanceIndex SqpSolver::setupQuadraticSubproblem(const std::vector<Annotated
   return totalPerformance;
 }
 
-PerformanceIndex SqpSolver::computePerformance(const std::vector<AnnotatedTime>& time, const vector_t& initState, const vector_array_t& x,
-                                               const vector_array_t& u, std::vector<Metrics>& metrics) {
+PerformanceIndex SqpSolver::computePerformance(const std::vector<AnnotatedTime>& time,
+                                               const vector_t& initState,
+                                               const vector_array_t& x,
+                                               const vector_array_t& u,
+                                               std::vector<Metrics>& metrics) {
   // Problem size
   const int N = static_cast<int>(time.size()) - 1;
   metrics.resize(N + 1);
@@ -465,9 +501,13 @@ PerformanceIndex SqpSolver::computePerformance(const std::vector<AnnotatedTime>&
   return totalPerformance;
 }
 
-sqp::StepInfo SqpSolver::takeStep(const PerformanceIndex& baseline, const std::vector<AnnotatedTime>& timeDiscretization,
-                                  const vector_t& initState, const OcpSubproblemSolution& subproblemSolution, vector_array_t& x,
-                                  vector_array_t& u, std::vector<Metrics>& metrics) {
+sqp::StepInfo SqpSolver::takeStep(const PerformanceIndex& baseline,
+                                  const std::vector<AnnotatedTime>& timeDiscretization,
+                                  const vector_t& initState,
+                                  const OcpSubproblemSolution& subproblemSolution,
+                                  vector_array_t& x,
+                                  vector_array_t& u,
+                                  std::vector<Metrics>& metrics) {
   using StepType = FilterLinesearch::StepType;
 
   /*

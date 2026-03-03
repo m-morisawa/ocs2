@@ -1,0 +1,1 @@
+/home/morisawa/ros2/ws_wb_humanoid_mpc/src/wb_humanoid_mpc/humanoid_nmpc/humanoid_common_mpc/include/humanoid_common_mpc/reference_manager/ProceduralMpcMotionManager.h

@@ -27,12 +27,15 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ******************************************************************************/
 
-#include <pinocchio/fwd.hpp>  // forward declarations must be included first.
+#include <pinocchio/multibody/fwd.hpp>  // forward declarations must be included first.
 
 #include "ocs2_centroidal_model/FactoryFunctions.h"
 
 #include <pinocchio/algorithm/center-of-mass.hpp>
 #include <pinocchio/algorithm/centroidal.hpp>
+
+#include <urdf/model.h>
+#include <urdf_parser/urdf_parser.h>
 
 #include <ocs2_core/misc/LoadData.h>
 #include <ocs2_pinocchio_interface/urdf.h>
@@ -104,11 +107,11 @@ CentroidalModelInfo createCentroidalModelInfo(const PinocchioInterface& interfac
   info.robotMass = pinocchio::computeTotalMass(model);
 
   for (const auto& name : threeDofContactNames) {
-    info.endEffectorFrameIndices.push_back(model.getBodyId(name));
+    info.endEffectorFrameIndices.push_back(model.getFrameId(name));
   }
 
   for (const auto& name : sixDofContactNames) {
-    info.endEffectorFrameIndices.push_back(model.getBodyId(name));
+    info.endEffectorFrameIndices.push_back(model.getFrameId(name));
   }
 
   // make sure the nominal base frame is aligned with the world frame

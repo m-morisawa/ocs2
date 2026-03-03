@@ -1,0 +1,1 @@
+/home/morisawa/ros2/ws_wb_humanoid_mpc/build/humanoid_mpc_msgs/rosidl_typesupport_introspection_c/humanoid_mpc_msgs/msg/detail/walking_velocity_command__rosidl_typesupport_introspection_c.h
